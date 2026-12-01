@@ -71,28 +71,28 @@ func (e entry) Save() error {
 			options[k] = v
 		}
 	}
-	err := vault.WriteSecret(e.Instance.Address, path, vault.KV_V1, options)
+	err := vault.WriteSecret(e.Instance.Key(), path, vault.KV_V1, options)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
 		"path":     path,
 		"type":     e.Type,
-		"instance": e.Instance.Address,
+		"instance": e.Instance.Key(),
 	}).Info("[Vault Role] role is successfully written to Vault instance")
 	return nil
 }
 
 func (e entry) Delete() error {
 	path := filepath.Join("auth", e.Mount.Path, "role", e.Name)
-	err := vault.DeleteSecret(e.Instance.Address, path)
+	err := vault.DeleteSecret(e.Instance.Key(), path)
 	if err != nil {
 		return nil
 	}
 	log.WithFields(log.Fields{
 		"path":     path,
 		"type":     e.Type,
-		"instance": e.Instance.Address,
+		"instance": e.Instance.Key(),
 	}).Info("[Vault Role] role is successfully deleted from Vault instance")
 	return nil
 }
@@ -115,7 +115,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 	}
 	instancesToDesiredRoles := make(map[string][]entry)
 	for _, e := range entries {
-		instancesToDesiredRoles[e.Instance.Address] = append(instancesToDesiredRoles[e.Instance.Address], e)
+		instancesToDesiredRoles[e.Instance.Key()] = append(instancesToDesiredRoles[e.Instance.Key()], e)
 	}
 
 	desiredRoles := instancesToDesiredRoles[address]
@@ -177,7 +177,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 							Name:     roles[i].(string),
 							Type:     existingAuths[authBackend].Type,
 							Mount:    authMount{Path: authBackend},
-							Instance: vault.Instance{Address: address},
+							Instance: vault.GetInstance(address),
 							Options:  opts,
 						})
 				}(i)

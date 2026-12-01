@@ -85,12 +85,12 @@ func (e entity) CreateOrUpdate(action string) error {
 	config := map[string]interface{}{
 		"metadata": e.Metadata,
 	}
-	err := vault.WriteSecret(e.Instance.Address, path, vault.KV_V1, config)
+	err := vault.WriteSecret(e.Instance.Key(), path, vault.KV_V1, config)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
-		"instance": e.Instance.Address,
+		"instance": e.Instance.Key(),
 		"path":     path,
 		"type":     e.KeyForType(),
 	}).Infof("[Vault Identity] entity successfully %s", action)
@@ -99,12 +99,12 @@ func (e entity) CreateOrUpdate(action string) error {
 
 func (e entity) Delete() error {
 	path := filepath.Join("identity", e.Type, "name", e.Name)
-	err := vault.DeleteSecret(e.Instance.Address, path)
+	err := vault.DeleteSecret(e.Instance.Key(), path)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
-		"instance": e.Instance.Address,
+		"instance": e.Instance.Key(),
 		"path":     path,
 		"type":     e.KeyForType(),
 	}).Info("[Vault Identity] entity successfully deleted")
@@ -139,12 +139,12 @@ func (ea entityAlias) Create(entityId string) error {
 		"canonical_id":   entityId,
 		"mount_accessor": ea.AccessorId,
 	}
-	err := vault.WriteEntityAlias(ea.Instance.Address, path, config)
+	err := vault.WriteEntityAlias(ea.Instance.Key(), path, config)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
-		"instance": ea.Instance.Address,
+		"instance": ea.Instance.Key(),
 		"path":     filepath.Join(path, ea.Name),
 		"type":     ea.AuthType,
 	}).Info("[Vault Identity] entity alias successfully written")
@@ -158,12 +158,12 @@ func (ea entityAlias) Update(entityId string) error {
 		"canonical_id":   entityId,
 		"mount_accessor": ea.AccessorId,
 	}
-	err := vault.WriteSecret(ea.Instance.Address, path, vault.KV_V1, config)
+	err := vault.WriteSecret(ea.Instance.Key(), path, vault.KV_V1, config)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
-		"instance": ea.Instance.Address,
+		"instance": ea.Instance.Key(),
 		"path":     filepath.Join(path, ea.Name),
 		"type":     ea.AuthType,
 	}).Info("[Vault Identity] entity alias successfully updated")
@@ -172,12 +172,12 @@ func (ea entityAlias) Update(entityId string) error {
 
 func (ea entityAlias) Delete() error {
 	path := filepath.Join("identity", ea.Type, "id", ea.Id)
-	err := vault.DeleteSecret(ea.Instance.Address, path)
+	err := vault.DeleteSecret(ea.Instance.Key(), path)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
-		"instance": ea.Instance.Address,
+		"instance": ea.Instance.Key(),
 		"path":     filepath.Join(path, ea.Name),
 		"type":     ea.AuthType,
 	}).Info("[Vault Identity] entity alias successfully deleted")
@@ -298,7 +298,7 @@ func getDesired(address string, entries []user) []entity {
 				// only process first occurence of oidc ref for a user
 				// and only process oidc permissions for vault service
 				// and only process references to particular instance being reconciled
-				if !existing[u.OrgUsername] && p.Service == "vault" && p.Instance.Address == address {
+				if !existing[u.OrgUsername] && p.Service == "vault" && p.Instance.Key() == address {
 					newDesired := entity{
 						Name: u.OrgUsername,
 						Type: "entity",
@@ -408,7 +408,7 @@ func createBaseExistingEntities(instanceAddr string) ([]entity, error) {
 				Id:       aliasId,
 				Name:     aliasName,
 				AuthType: mountType,
-				Instance: vault.Instance{Address: instanceAddr},
+				Instance: vault.GetInstance(instanceAddr),
 			})
 		}
 
@@ -417,7 +417,7 @@ func createBaseExistingEntities(instanceAddr string) ([]entity, error) {
 			Id:       id,
 			Type:     "entity", // used for reconcile and output
 			Aliases:  processedAliases,
-			Instance: vault.Instance{Address: instanceAddr},
+			Instance: vault.GetInstance(instanceAddr),
 		})
 	}
 	return processed, nil

@@ -75,7 +75,18 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 	}
 	instancesToDesiredAudits := make(map[string][]entry)
 	for _, e := range entries {
-		instancesToDesiredAudits[e.Instance.Address] = append(instancesToDesiredAudits[e.Instance.Address], e)
+		instancesToDesiredAudits[e.Instance.Key()] = append(instancesToDesiredAudits[e.Instance.Key()], e)
+	}
+
+	if ns := vault.GetNamespace(address); ns != "" {
+		if len(instancesToDesiredAudits[address]) > 0 {
+			return fmt.Errorf("[Vault Audit] audit devices are root-namespace only and cannot be configured for namespaced instance %s (namespace: %s)", address, ns)
+		}
+		log.WithFields(log.Fields{
+			"instance":  address,
+			"namespace": ns,
+		}).Info("[Vault Audit] skipping audit device reconciliation for namespaced instance")
+		return nil
 	}
 
 	if unique := utils.ValidKeys(instancesToDesiredAudits[address],

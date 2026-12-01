@@ -18,8 +18,33 @@ import (
 )
 
 type Instance struct {
-	Address string `yaml:"address"`
-	Auth    auth   `yaml:"auth"`
+	Address   string `yaml:"address"`
+	Namespace string `yaml:"namespace"`
+	Auth      auth   `yaml:"auth"`
+}
+
+// NormalizeNamespace trims whitespace and leading/trailing slashes from a
+// Vault Enterprise namespace path.
+func NormalizeNamespace(namespace string) string {
+	return strings.Trim(strings.TrimSpace(namespace), "/")
+}
+
+// InstanceKey returns the unique client/reconciliation key for a Vault
+// instance. When namespace is empty, it returns address unchanged to preserve
+// backward compatibility with existing logs, metrics, and configurations. When
+// namespace is set, it appends the normalized namespace so multiple namespaces
+// on the same Vault endpoint can be managed independently.
+func InstanceKey(address, namespace string) string {
+	ns := NormalizeNamespace(namespace)
+	if ns == "" {
+		return address
+	}
+	return fmt.Sprintf("%s/%s", strings.TrimRight(address, "/"), ns)
+}
+
+// Key returns the unique reconciliation key for this Vault instance.
+func (i Instance) Key() string {
+	return InstanceKey(i.Address, i.Namespace)
 }
 
 type auth struct {
@@ -46,6 +71,8 @@ type VaultSecret struct {
 }
 
 type AuthBundle struct {
+	Address      string
+	Namespace    string
 	KubeRoleName string
 	SecretEngine string
 	VaultSecrets []*VaultSecret
@@ -77,7 +104,10 @@ const (
 // global that maps instance addresses to configured vault clients
 // initialization process is triggered by call to GetInstances()
 // GetInstances() is called a single time within main
-var vaultClients map[string]*api.Client
+var (
+	vaultClients   map[string]*api.Client
+	vaultClientsMu sync.RWMutex
+)
 
 // Utilized to initialize vault instance clients for use by other toplevel integrations
 // returns list of instance addresses being included in reconcile
@@ -101,11 +131,18 @@ func GetInstances(entriesBytes []byte, kubeAuth bool, threadPoolSize int) []stri
 	return addresses
 }
 
-// generates map of instance addresses to access credentials stored in master vault
+// generates map of instance keys to access credentials stored in master vault
 func processInstances(instances []Instance, kubeAuth bool) (map[string]AuthBundle, error) {
 	instanceCreds := make(map[string]AuthBundle)
 	for _, i := range instances {
-		bundle := AuthBundle{}
+		key := i.Key()
+		if _, exists := instanceCreds[key]; exists {
+			return nil, fmt.Errorf("duplicate vault instance definition for `%s`", key)
+		}
+		bundle := AuthBundle{
+			Address:   i.Address,
+			Namespace: NormalizeNamespace(i.Namespace),
+		}
 		// conditions should only be met within cluster deployments
 		if kubeAuth && len(i.Auth.KubeRoleName) > 0 {
 			bundle.KubeRoleName = i.Auth.KubeRoleName
@@ -150,7 +187,7 @@ func processInstances(instances []Instance, kubeAuth bool) (map[string]AuthBundl
 				return nil, fmt.Errorf("unable to process `auth` attribute of instance definition with address `%s`", i.Address)
 			}
 		}
-		instanceCreds[i.Address] = bundle
+		instanceCreds[key] = bundle
 	}
 	return instanceCreds, nil
 }
@@ -158,16 +195,17 @@ func processInstances(instances []Instance, kubeAuth bool) (map[string]AuthBundl
 // Creates global map of all vault clients defined in a-i
 // This allows reconciliation of multiple vault instances
 func initClients(instanceCreds map[string]AuthBundle, threadPoolSize int) {
+	vaultClientsMu.Lock()
 	vaultClients = make(map[string]*api.Client) // THIS IS THE GLOBAL
-	masterAddress := configureMaster(instanceCreds)
+	vaultClientsMu.Unlock()
+	masterKey := configureMaster(instanceCreds)
 	bwg := utils.NewBoundedWaitGroup(threadPoolSize)
-	var mutex = &sync.Mutex{}
 	// read access credentials for other vault instances and configure clients
-	for addr, bundle := range instanceCreds {
+	for key, bundle := range instanceCreds {
 		// client already configured separately for master
-		if addr != masterAddress {
+		if key != masterKey {
 			bwg.Add(1)
-			go createClient(addr, masterAddress, bundle, &bwg, mutex)
+			go createClient(key, masterKey, bundle, &bwg)
 		}
 	}
 	bwg.Wait()
@@ -175,7 +213,7 @@ func initClients(instanceCreds map[string]AuthBundle, threadPoolSize int) {
 
 // configureMaster initializes vault client for the master instance
 // This is the only client that can be configured using environment variables
-// env vars: VAULT_ADDR, VAULT_AUTHTYPE, VAULT_ROLE_ID, VAULT_SECRET_ID, VAULT_TOKEN
+// env vars: VAULT_ADDR, VAULT_NAMESPACE, VAULT_AUTHTYPE, VAULT_ROLE_ID, VAULT_SECRET_ID, VAULT_TOKEN
 func configureMaster(instanceCreds map[string]AuthBundle) string {
 	masterVaultCFG := api.DefaultConfig()
 	masterVaultCFG.Address = mustGetenv("VAULT_ADDR")
@@ -188,10 +226,33 @@ func configureMaster(instanceCreds map[string]AuthBundle) string {
 		log.WithError(err).Fatal("[Vault Client] failed to initialize master Vault client")
 	}
 
+	masterNamespace := NormalizeNamespace(defaultGetenv("VAULT_NAMESPACE", ""))
+	masterKey := InstanceKey(masterVaultCFG.Address, masterNamespace)
+	masterAuthBundle, exists := instanceCreds[masterKey]
+	if !exists && masterNamespace == "" {
+		// If VAULT_NAMESPACE is not set in the environment, match a single
+		// namespaced instance configured for VAULT_ADDR (e.g. HCP Vault or
+		// self-managed Vault Enterprise using a single admin namespace).
+		var matchedKey string
+		matchCount := 0
+		for key, bundle := range instanceCreds {
+			if bundle.Address == masterVaultCFG.Address {
+				matchedKey = key
+				masterAuthBundle = bundle
+				matchCount++
+			}
+		}
+		if matchCount == 1 {
+			masterKey = matchedKey
+			masterNamespace = masterAuthBundle.Namespace
+		}
+	}
+
+	applyNamespace(client, masterNamespace)
+
 	ctxTimeout, cancel := context.WithTimeout(context.Background(), defaultClientLoginTimeout)
 	defer cancel()
 
-	masterAuthBundle := instanceCreds[masterVaultCFG.Address]
 	// indicates kube auth should be utilized
 	if len(masterAuthBundle.KubeRoleName) > 0 {
 		err := configureKubeAuthClient(ctxTimeout, client, masterAuthBundle)
@@ -216,8 +277,10 @@ func configureMaster(instanceCreds map[string]AuthBundle) string {
 		}
 	}
 
-	vaultClients[masterVaultCFG.Address] = client
-	return masterVaultCFG.Address
+	vaultClientsMu.Lock()
+	vaultClients[masterKey] = client
+	vaultClientsMu.Unlock()
+	return masterKey
 }
 
 func configureKubeAuthClient(ctx context.Context, client *api.Client, bundle AuthBundle) error {
@@ -274,22 +337,37 @@ func login(ctx context.Context, client *api.Client, auth api.AuthMethod) error {
 	return nil
 }
 
+// applyNamespace explicitly sets or clears the client namespace header so
+// secondary clients never accidentally inherit VAULT_NAMESPACE from the environment.
+func applyNamespace(client *api.Client, namespace string) {
+	ns := NormalizeNamespace(namespace)
+	if ns != "" {
+		client.SetNamespace(ns)
+	} else {
+		client.ClearNamespace()
+	}
+}
+
 // goroutine support function for initClients()
 // initializes one vault client
-func createClient(addr string, masterAddress string, bundle AuthBundle, bwg *utils.BoundedWaitGroup, mutex *sync.Mutex) {
+func createClient(instanceKey string, masterKey string, bundle AuthBundle, bwg *utils.BoundedWaitGroup) {
 	defer bwg.Done()
 
 	config := api.DefaultConfig()
-	config.Address = addr
+	config.Address = bundle.Address
 	config.MaxRetries = 10
 	config.MinRetryWait = 1 * time.Second
 	config.MaxRetryWait = 30 * time.Second
 	client, err := api.NewClient(config)
 	if err != nil {
-		log.WithError(err).Errorf("[Vault Client] failed to initialize Vault client for `%s`", addr)
-		log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", addr)
+		log.WithError(err).Errorf("[Vault Client] failed to initialize Vault client for `%s`", instanceKey)
+		log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", instanceKey)
 		return // Skip entire reconciliation for this instance.
 	}
+
+	// Set or clear namespace before authenticating so login and subsequent
+	// requests target the instance's configured namespace.
+	applyNamespace(client, bundle.Namespace)
 
 	ctxTimeout, cancel := context.WithTimeout(context.Background(), defaultClientLoginTimeout)
 	defer cancel()
@@ -298,15 +376,15 @@ func createClient(addr string, masterAddress string, bundle AuthBundle, bwg *uti
 	if len(bundle.KubeRoleName) > 0 {
 		err := configureKubeAuthClient(ctxTimeout, client, bundle)
 		if err != nil {
-			log.WithError(err).Errorf("[Vault Client] failed to login to `%s` with Kubernetes credentials", addr)
-			log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", addr)
+			log.WithError(err).Errorf("[Vault Client] failed to login to `%s` with Kubernetes credentials", instanceKey)
+			log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", instanceKey)
 			return // Skip entire reconciliation for this instance.
 		}
 	} else {
 		accessCreds := make(map[string]string)
 		for _, cred := range bundle.VaultSecrets {
-			// masterAddress hard-coded because all "child" vault access credentials must be pulled from master
-			processedCred, err := GetVaultSecretField(masterAddress, cred.Path, cred.Field, bundle.SecretEngine)
+			// masterKey hard-coded because all "child" vault access credentials must be pulled from master
+			processedCred, err := GetVaultSecretField(masterKey, cred.Path, cred.Field, bundle.SecretEngine)
 			if err != nil {
 				log.WithError(err).Fatal("[Vault Client] unable to retrieve credentials from master Vault")
 			}
@@ -314,13 +392,13 @@ func createClient(addr string, masterAddress string, bundle AuthBundle, bwg *uti
 		}
 
 		// at minimum, one element will exist in secrets regardless of type
-		// type is same across all VaultSecrets associated with a particular instance address
+		// type is same across all VaultSecrets associated with a particular instance
 		switch bundle.VaultSecrets[0].Type {
 		case APPROLE_AUTH:
 			err := configureAppRoleAuthClient(ctxTimeout, client, accessCreds[ROLE_ID], accessCreds[SECRET_ID])
 			if err != nil {
-				log.WithError(err).Errorf("[Vault Client] failed to login to `%s` with AppRole credentials", addr)
-				log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", addr)
+				log.WithError(err).Errorf("[Vault Client] failed to login to `%s` with AppRole credentials", instanceKey)
+				log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", instanceKey)
 				return // Skip entire reconciliation for this instance.
 			}
 		case TOKEN_AUTH:
@@ -331,21 +409,40 @@ func createClient(addr string, masterAddress string, bundle AuthBundle, bwg *uti
 	// test client
 	_, err = client.Sys().ListAuth()
 	if err != nil {
-		log.WithError(err).Errorf("[Vault Client] failed to login to `%s`", addr)
-		log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", addr)
+		log.WithError(err).Errorf("[Vault Client] failed to login to `%s`", instanceKey)
+		log.Warnf("SKIPPING ALL RECONCILIATION FOR: %s", instanceKey)
 		return
 	}
 
-	// add new address/client pair to global
-	mutex.Lock()
-	defer mutex.Unlock()
-	vaultClients[addr] = client
+	// add new instanceKey/client pair to global
+	vaultClientsMu.Lock()
+	defer vaultClientsMu.Unlock()
+	vaultClients[instanceKey] = client
 }
 
-// returns the vault client associated with instance address
+// GetNamespace returns the Vault Enterprise namespace configured for the given
+// instance key, or an empty string for root-namespace instances.
+func GetNamespace(instanceKey string) string {
+	return getClient(instanceKey).Namespace()
+}
+
+// GetInstance returns an Instance populated with the address and namespace of
+// the configured client for the given instance key.
+func GetInstance(instanceKey string) Instance {
+	client := getClient(instanceKey)
+	return Instance{
+		Address:   client.Address(),
+		Namespace: client.Namespace(),
+	}
+}
+
+// returns the vault client associated with instance key
 func getClient(instanceAddr string) *api.Client {
-	if vaultClients[instanceAddr] == nil {
+	vaultClientsMu.RLock()
+	client := vaultClients[instanceAddr]
+	vaultClientsMu.RUnlock()
+	if client == nil {
 		log.Fatalf("[Vault Client] client does not exist for address: %s", instanceAddr)
 	}
-	return vaultClients[instanceAddr]
+	return client
 }

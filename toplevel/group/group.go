@@ -84,28 +84,28 @@ func (g group) CreateOrUpdate(action string) error {
 		"policies":          g.Policies,
 		"metadata":          g.Metadata,
 	}
-	err := vault.WriteSecret(g.Instance.Address, path, vault.KV_V1, config)
+	err := vault.WriteSecret(g.Instance.Key(), path, vault.KV_V1, config)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
 		"path":     path,
 		"type":     g.Type,
-		"instance": g.Instance.Address,
+		"instance": g.Instance.Key(),
 	}).Infof("[Vault Identity] group successfully %s", action)
 	return nil
 }
 
 func (g group) Delete() error {
 	path := filepath.Join("identity", g.Type, "name", g.Name)
-	err := vault.DeleteSecret(g.Instance.Address, path)
+	err := vault.DeleteSecret(g.Instance.Key(), path)
 	if err != nil {
 		return err
 	}
 	log.WithFields(log.Fields{
 		"path":     path,
 		"type":     g.Type,
-		"instance": g.Instance.Address,
+		"instance": g.Instance.Key(),
 	}).Info("[Vault Identity] group successfully deleted")
 	return nil
 }
@@ -196,7 +196,7 @@ func processDesired(instanceAddr string, users []user, entityNamesToIds map[stri
 	for _, user := range users {
 		for _, role := range user.Roles {
 			for _, permission := range role.Permissions {
-				if permission.Service == "vault" && permission.Instance.Address == instanceAddr {
+				if permission.Service == "vault" && permission.Instance.Key() == instanceAddr {
 					// a role can reference multiple permissions but a user
 					// should only be added once per role
 					if existingEntitiesPerGroup[role.Name] == nil {
@@ -293,12 +293,10 @@ func getExistingGroups(instanceAddr string, threadPoolSize int) ([]group, error)
 		name := values["name"].(string)
 
 		processed = append(processed, group{
-			Name: name,
-			Id:   id,
-			Type: "group",
-			Instance: vault.Instance{
-				Address: instanceAddr,
-			},
+			Name:     name,
+			Id:       id,
+			Type:     "group",
+			Instance: vault.GetInstance(instanceAddr),
 		})
 	}
 	// make separate call for each group to retrieve necessary details
@@ -330,7 +328,7 @@ func getExistingGroups(instanceAddr string, threadPoolSize int) ([]group, error)
 // makes request to vault instance and updates a particular group object
 func getGroupDetails(g *group, ch chan<- error, wg *utils.BoundedWaitGroup) {
 	defer wg.Done()
-	info, err := vault.GetGroupInfo(g.Instance.Address, g.Name)
+	info, err := vault.GetGroupInfo(g.Instance.Key(), g.Name)
 	if err != nil {
 		ch <- err
 		return
@@ -425,7 +423,7 @@ func getGroupsWithUsernames(groups []group, users []user, instanceAddr string) [
 	for _, user := range users {
 		for _, role := range user.Roles {
 			for _, permission := range role.Permissions {
-				if permission.Service == "vault" && permission.Instance.Address == instanceAddr {
+				if permission.Service == "vault" && permission.Instance.Key() == instanceAddr {
 					if usernamesPerGroup[role.Name] == nil {
 						usernamesPerGroup[role.Name] = make(map[string]string)
 					}
@@ -505,9 +503,9 @@ func outputPolicyAffectedGroups(desired []group) {
 					"policy":   p,
 					"group":    d.Name,
 					"action":   action,
-					"instance": d.Instance.Address,
+					"instance": d.Instance.Key(),
 				}).Infof("[Dry Run] [Vault Identity] %d user(s) in group: '%s' will have policy: '%s' %s", len(d.EntityIds), d.Name, p, action)
-				outputUserList(d.Usernames, d.Name, d.Instance.Address)
+				outputUserList(d.Usernames, d.Name, d.Instance.Key())
 			}
 		}
 	}
@@ -534,9 +532,9 @@ func outputGroupsWithPolicyChanges(existing []group, desired []group) {
 			log.WithFields(log.Fields{
 				"group":         e.Name,
 				"groupPolicies": e.Policies,
-				"instance":      e.Instance.Address,
+				"instance":      e.Instance.Key(),
 			}).Infof("[Dry Run] [Vault Identity] %d user(s) are in the group to be deleted", len(e.EntityIds))
-			outputUserList(e.Usernames, e.Name, e.Instance.Address)
+			outputUserList(e.Usernames, e.Name, e.Instance.Key())
 		} else {
 			comparePoliciesBetweenGroups(e, d)
 		}
@@ -547,10 +545,10 @@ func outputGroupsWithPolicyChanges(existing []group, desired []group) {
 		if !exists {
 			log.WithFields(log.Fields{
 				"group":         d.Name,
-				"instance":      d.Instance.Address,
+				"instance":      d.Instance.Key(),
 				"groupPolicies": d.Policies,
 			}).Infof("[Dry Run] [Vault Identity] %d user(s) are in the group to be created", len(d.EntityIds))
-			outputUserList(d.Usernames, d.Name, d.Instance.Address)
+			outputUserList(d.Usernames, d.Name, d.Instance.Key())
 		}
 	}
 
@@ -581,7 +579,7 @@ func comparePoliciesBetweenGroups(existing group, desired group) {
 	if len(toBeAdded) > 0 || len(toBeRemoved) > 0 {
 		log.WithFields(log.Fields{
 			"group":           existing.Name,
-			"instance":        existing.Instance.Address,
+			"instance":        existing.Instance.Key(),
 			"policiesAdded":   toBeAdded,
 			"policiesRemoved": toBeRemoved,
 		}).Infof("[Dry Run] [Vault Identity] %d user(s) affected by policy changes in this group", len(existing.EntityIds))

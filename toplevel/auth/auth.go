@@ -113,7 +113,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 	// Organize by instance
 	instancesToDesired := make(map[string][]entry)
 	for _, e := range entries {
-		instancesToDesired[e.Instance.Address] = append(instancesToDesired[e.Instance.Address], e)
+		instancesToDesired[e.Instance.Key()] = append(instancesToDesired[e.Instance.Key()], e)
 	}
 	updateOptionalKubeDefaults(instancesToDesired[address])
 
@@ -138,7 +138,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 				Path:        path,
 				Type:        backend.Type,
 				Description: backend.Description,
-				Instance:    vault.Instance{Address: address},
+				Instance:    vault.GetInstance(address),
 			})
 		}
 	}
