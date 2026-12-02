@@ -45,9 +45,9 @@ RUN yum install -y \
     update-ca-trust extract
 
 # Install BATS testing framework
-RUN git clone https://github.com/bats-core/bats-core.git && \
-    git --git-dir=bats-core/.git checkout -b $BATS_VERSION $BATS_VERSION >/dev/null && \
-    bats-core/install.sh /usr/local
+RUN git clone --branch ${BATS_VERSION} --depth 1 https://github.com/bats-core/bats-core.git /tmp/bats-core && \
+    /tmp/bats-core/install.sh /usr/local && \
+    rm -rf /tmp/bats-core
 
 # Install Vault CLI for integration testing
 RUN wget -q https://releases.hashicorp.com/vault/${VAULT_VERSION}/vault_${VAULT_VERSION}_linux_amd64.zip && \
