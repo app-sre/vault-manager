@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hashicorp/vault/api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -388,4 +389,151 @@ func TestConfigureMasterAutoDetectsSingleNamespacedInstance(t *testing.T) {
 	masterKey := InstanceKey(masterSrv.URL, "admin")
 	require.Equal(t, "admin", GetNamespace(masterKey))
 	require.Equal(t, "admin", loginNS)
+}
+
+func TestResolveMasterInstance(t *testing.T) {
+	const vaultAddr = "https://vault.example.com"
+
+	t.Run("exact root namespace match", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			vaultAddr: {
+				Address:      vaultAddr,
+				Namespace:    "",
+				KubeRoleName: "root-role",
+			},
+			vaultAddr + "/admin": {
+				Address:      vaultAddr,
+				Namespace:    "admin",
+				KubeRoleName: "admin-role",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "", creds)
+		require.NoError(t, err)
+		require.Equal(t, vaultAddr, key)
+		require.Equal(t, "", ns)
+		require.Equal(t, "root-role", bundle.KubeRoleName)
+	})
+
+	t.Run("exact explicit VAULT_NAMESPACE match across multiple namespaces", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			vaultAddr + "/admin": {
+				Address:      vaultAddr,
+				Namespace:    "admin",
+				KubeRoleName: "admin-role",
+			},
+			vaultAddr + "/admin/team-a": {
+				Address:      vaultAddr,
+				Namespace:    "admin/team-a",
+				KubeRoleName: "team-a-role",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "/admin/team-a/", creds)
+		require.NoError(t, err)
+		require.Equal(t, vaultAddr+"/admin/team-a", key)
+		require.Equal(t, "admin/team-a", ns)
+		require.Equal(t, "team-a-role", bundle.KubeRoleName)
+	})
+
+	t.Run("auto-detects single namespaced instance when VAULT_NAMESPACE is unset", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			vaultAddr + "/admin": {
+				Address:      vaultAddr,
+				Namespace:    "admin",
+				KubeRoleName: "admin-role",
+			},
+			"https://other.example.com": {
+				Address:      "https://other.example.com",
+				Namespace:    "",
+				KubeRoleName: "other-role",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "", creds)
+		require.NoError(t, err)
+		require.Equal(t, vaultAddr+"/admin", key)
+		require.Equal(t, "admin", ns)
+		require.Equal(t, "admin-role", bundle.KubeRoleName)
+	})
+
+	t.Run("fails when VAULT_NAMESPACE is unset and multiple namespaced instances share VAULT_ADDR", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			vaultAddr + "/admin": {
+				Address:      vaultAddr,
+				Namespace:    "admin",
+				KubeRoleName: "admin-role",
+			},
+			vaultAddr + "/team-a": {
+				Address:      vaultAddr,
+				Namespace:    "team-a",
+				KubeRoleName: "team-a-role",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "", creds)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "ambiguous master instance; set VAULT_NAMESPACE explicitly")
+		require.Empty(t, key)
+		require.Empty(t, ns)
+		require.Equal(t, AuthBundle{}, bundle)
+	})
+
+	t.Run("fails when VAULT_ADDR is not declared in vault_instances", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			"https://other.example.com": {
+				Address: "https://other.example.com",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "", creds)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not declared in vault_instances")
+		require.Empty(t, key)
+		require.Empty(t, ns)
+		require.Equal(t, AuthBundle{}, bundle)
+	})
+
+	t.Run("fails when explicit VAULT_NAMESPACE is not declared in vault_instances", func(t *testing.T) {
+		creds := map[string]AuthBundle{
+			vaultAddr + "/admin": {
+				Address:   vaultAddr,
+				Namespace: "admin",
+			},
+		}
+
+		key, ns, bundle, err := resolveMasterInstance(vaultAddr, "nonexistent", creds)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not declared in vault_instances")
+		require.Empty(t, key)
+		require.Empty(t, ns)
+		require.Equal(t, AuthBundle{}, bundle)
+	})
+}
+
+func TestDeclaredInstanceKeysFiltersUndeclaredClients(t *testing.T) {
+	vaultClientsMu.Lock()
+	prevClients := vaultClients
+	vaultClients = map[string]*api.Client{
+		"https://vault.example.com/admin":  {},
+		"https://vault.example.com/team-a": {},
+		"https://vault.example.com":        {}, // undeclared bare-address client
+	}
+	vaultClientsMu.Unlock()
+	t.Cleanup(func() {
+		vaultClientsMu.Lock()
+		vaultClients = prevClients
+		vaultClientsMu.Unlock()
+	})
+
+	declared := map[string]AuthBundle{
+		"https://vault.example.com/admin":  {Address: "https://vault.example.com", Namespace: "admin"},
+		"https://vault.example.com/team-a": {Address: "https://vault.example.com", Namespace: "team-a"},
+	}
+
+	keys := declaredInstanceKeys(declared)
+	require.ElementsMatch(t, []string{
+		"https://vault.example.com/admin",
+		"https://vault.example.com/team-a",
+	}, keys)
 }

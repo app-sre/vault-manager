@@ -123,10 +123,21 @@ func GetInstances(entriesBytes []byte, kubeAuth bool, threadPoolSize int) []stri
 	}
 	initClients(instanceCreds, threadPoolSize)
 
-	// return list of addresses that clients were initialized for
-	addresses := []string{}
+	// return list of declared instance keys that clients were initialized for
+	return declaredInstanceKeys(instanceCreds)
+}
+
+// declaredInstanceKeys returns the initialized client keys that are declared
+// in instanceCreds so undeclared instances can never reach reconciliation.
+func declaredInstanceKeys(instanceCreds map[string]AuthBundle) []string {
+	vaultClientsMu.RLock()
+	defer vaultClientsMu.RUnlock()
+
+	addresses := make([]string, 0, len(instanceCreds))
 	for address := range vaultClients {
-		addresses = append(addresses, address)
+		if _, declared := instanceCreds[address]; declared {
+			addresses = append(addresses, address)
+		}
 	}
 	return addresses
 }
@@ -211,6 +222,49 @@ func initClients(instanceCreds map[string]AuthBundle, threadPoolSize int) {
 	bwg.Wait()
 }
 
+// resolveMasterInstance resolves the master Vault instance key, namespace, and
+// auth bundle from VAULT_ADDR, optional VAULT_NAMESPACE, and the declared
+// vault_instances map. It fails fast if VAULT_NAMESPACE is unset and multiple
+// namespaced instances share VAULT_ADDR, or if the resolved master instance is
+// not declared in instanceCreds.
+func resolveMasterInstance(address, rawNamespace string, instanceCreds map[string]AuthBundle) (string, string, AuthBundle, error) {
+	masterNamespace := NormalizeNamespace(rawNamespace)
+	masterKey := InstanceKey(address, masterNamespace)
+	if bundle, exists := instanceCreds[masterKey]; exists {
+		return masterKey, masterNamespace, bundle, nil
+	}
+
+	if masterNamespace == "" {
+		// If VAULT_NAMESPACE is not set in the environment, match a single
+		// namespaced instance configured for VAULT_ADDR (e.g. HCP Vault or
+		// self-managed Vault Enterprise using a single admin namespace).
+		var matchedKey string
+		var matchedBundle AuthBundle
+		matchCount := 0
+		for key, bundle := range instanceCreds {
+			if bundle.Address == address {
+				matchedKey = key
+				matchedBundle = bundle
+				matchCount++
+			}
+		}
+		if matchCount == 1 {
+			return matchedKey, matchedBundle.Namespace, matchedBundle, nil
+		}
+		if matchCount > 1 {
+			return "", "", AuthBundle{}, fmt.Errorf(
+				"ambiguous master instance; set VAULT_NAMESPACE explicitly (address=%q, matches=%d)",
+				address, matchCount,
+			)
+		}
+	}
+
+	return "", "", AuthBundle{}, fmt.Errorf(
+		"master instance %q is not declared in vault_instances",
+		masterKey,
+	)
+}
+
 // configureMaster initializes vault client for the master instance
 // This is the only client that can be configured using environment variables
 // env vars: VAULT_ADDR, VAULT_NAMESPACE, VAULT_AUTHTYPE, VAULT_ROLE_ID, VAULT_SECRET_ID, VAULT_TOKEN
@@ -226,26 +280,13 @@ func configureMaster(instanceCreds map[string]AuthBundle) string {
 		log.WithError(err).Fatal("[Vault Client] failed to initialize master Vault client")
 	}
 
-	masterNamespace := NormalizeNamespace(defaultGetenv("VAULT_NAMESPACE", ""))
-	masterKey := InstanceKey(masterVaultCFG.Address, masterNamespace)
-	masterAuthBundle, exists := instanceCreds[masterKey]
-	if !exists && masterNamespace == "" {
-		// If VAULT_NAMESPACE is not set in the environment, match a single
-		// namespaced instance configured for VAULT_ADDR (e.g. HCP Vault or
-		// self-managed Vault Enterprise using a single admin namespace).
-		var matchedKey string
-		matchCount := 0
-		for key, bundle := range instanceCreds {
-			if bundle.Address == masterVaultCFG.Address {
-				matchedKey = key
-				masterAuthBundle = bundle
-				matchCount++
-			}
-		}
-		if matchCount == 1 {
-			masterKey = matchedKey
-			masterNamespace = masterAuthBundle.Namespace
-		}
+	masterKey, masterNamespace, masterAuthBundle, err := resolveMasterInstance(
+		masterVaultCFG.Address,
+		defaultGetenv("VAULT_NAMESPACE", ""),
+		instanceCreds,
+	)
+	if err != nil {
+		log.WithError(err).Fatal("[Vault Client] failed to resolve master Vault instance")
 	}
 
 	applyNamespace(client, masterNamespace)
