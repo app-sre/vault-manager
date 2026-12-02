@@ -116,6 +116,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 		instancesToDesired[e.Instance.Address] = append(instancesToDesired[e.Instance.Address], e)
 	}
 	updateOptionalKubeDefaults(instancesToDesired[address])
+	updateOptionalJwtDefaults(instancesToDesired[address])
 
 	if unique := utils.ValidKeys(instancesToDesired[address],
 		func(e entry) string {
@@ -171,6 +172,34 @@ func updateOptionalKubeDefaults(desired []entry) {
 	}
 	for _, auth := range desired {
 		if strings.ToLower(auth.Type) == "kubernetes" {
+			for _, cfg := range auth.Settings {
+				for k, v := range defaults {
+					// denotes that attr was not included in definition and graphql assigned nil
+					// proceed with assigning default value that api would assign if attribute was omitted
+					if cfg[k] == nil {
+						cfg[k] = v
+					}
+				}
+			}
+		}
+	}
+}
+
+// updateOptionalJwtDefaults maps omitted optional attributes from desired jwt auth
+// mount configs to the values the Vault API reports for them when unset.
+// Reading auth/<mount>/config returns an empty string for every unset string
+// attribute (the plugin always includes them in the response), so a nil value
+// assigned by graphql for an attribute not included in the definition would
+// otherwise never compare equal and the config would be rewritten on every
+// reconcile.
+func updateOptionalJwtDefaults(desired []entry) {
+	defaults := map[string]interface{}{
+		"default_role":       "",
+		"oidc_discovery_url": "",
+		"jwks_url":           "",
+	}
+	for _, auth := range desired {
+		if strings.ToLower(auth.Type) == "jwt" {
 			for _, cfg := range auth.Settings {
 				for k, v := range defaults {
 					// denotes that attr was not included in definition and graphql assigned nil

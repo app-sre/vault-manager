@@ -48,6 +48,14 @@
             version
           }
         }
+        ... on VaultAuthConfigJwt_v1 {
+          default_role
+          oidc_discovery_url
+          oidc_discovery_ca_pem
+          jwks_url
+          jwt_validation_pubkeys
+          bound_issuer
+        }
       }
     }
     policy_mappings {
