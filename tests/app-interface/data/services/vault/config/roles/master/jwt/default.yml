@@ -1,0 +1,44 @@
+---
+$schema: /vault-config/role-1.yml
+
+labels:
+  service: vault.local
+
+name: "default"
+type: "jwt"
+mount:
+  $ref: /services/vault/config/auth-backends/master/jwt.yml
+instance:
+  $ref: /services/vault/config/instances/master.yml
+options:
+  _type: "oidc"
+  allowed_redirect_uris:
+  - "http://localhost:8200/ui/vault/auth/oidc/oidc/callback"
+  bound_audiences:
+  - "https://vault.example.com"
+  bound_claims:
+    job_project_id: "42"
+    pipeline_source: "merge_request_event"
+  bound_claims_type: "string"
+  bound_subject: ""
+  claim_mappings:
+    foo: bar
+  clock_skew_leeway: "30"
+  expiration_leeway: "20"
+  groups_claim: ""
+  max_age: "50"
+  not_before_leeway: "10"
+  oidc_scopes: []
+  role_type: "jwt"
+  token_ttl: "600"
+  token_max_ttl: "1800"
+  token_explicit_max_ttl: "0"
+  token_type: "default"
+  token_period: "0"
+  token_policies:
+  - $ref: /services/vault/config/policies/master/app-sre-policy.yml
+  token_bound_cidrs: []
+  token_no_default_policy: false
+  token_num_uses: "0"
+  user_claim: "user_email"
+  verbose_oidc_logging: false
