@@ -70,9 +70,39 @@ func TestUpdateOptionalJwtDefaultsSetAlias(t *testing.T) {
 
 	cfg := entries[0].Settings["config"]
 	require.Equal(t, "my-role", cfg["default_role"])
-	// explicitly set attributes are untouched
-	require.Equal(t, []interface{}{"-----BEGIN PUBLIC KEY-----"}, cfg["jwt_validation_pubkeys"])
+	// explicitly set attributes are untouched (pubkeys only get whitespace-trimmed)
+	require.Equal(t, []string{"-----BEGIN PUBLIC KEY-----"}, cfg["jwt_validation_pubkeys"])
 	require.Equal(t, "https://gitlab.example.com", cfg["bound_issuer"])
+}
+
+func TestUpdateOptionalJwtDefaultsPubkeyTrim(t *testing.T) {
+	// Vault's API trims whitespace around every jwt_validation_pubkeys
+	// element on write (comma-separated string slice semantics), so a PEM
+	// declared in a YAML block scalar (trailing newline) must be trimmed in
+	// the desired state or the config is rewritten on every reconcile
+	entries := []entry{
+		{
+			Path: "jwt/",
+			Type: "jwt",
+			Settings: map[string]map[string]interface{}{
+				"config": {
+					"_type": "jwt",
+					"jwt_validation_pubkeys": []interface{}{
+						"-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----\n",
+						"  -----BEGIN PUBLIC KEY-----\ndef\n-----END PUBLIC KEY-----  ",
+					},
+				},
+			},
+		},
+	}
+
+	updateOptionalJwtDefaults(entries)
+
+	cfg := entries[0].Settings["config"]
+	require.Equal(t, []string{
+		"-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----",
+		"-----BEGIN PUBLIC KEY-----\ndef\n-----END PUBLIC KEY-----",
+	}, cfg["jwt_validation_pubkeys"])
 }
 
 func TestUpdateOptionalJwtDefaultsNonJwtUntouched(t *testing.T) {

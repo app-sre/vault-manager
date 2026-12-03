@@ -232,6 +232,21 @@ func updateOptionalJwtDefaults(desired []entry) {
 						cfg[name] = v
 					}
 				}
+				// Vault's API treats jwt_validation_pubkeys as a
+				// comma-separated string slice and trims whitespace around
+				// every element on write, so a PEM declared in a YAML block
+				// scalar (trailing newline) is stored trimmed - comparing the
+				// untrimmed desired value would rewrite the config on every
+				// reconcile
+				if pubkeys, ok := cfg["jwt_validation_pubkeys"].([]interface{}); ok {
+					trimmed := make([]string, 0, len(pubkeys))
+					for _, pk := range pubkeys {
+						if s, ok := pk.(string); ok {
+							trimmed = append(trimmed, strings.TrimSpace(s))
+						}
+					}
+					cfg["jwt_validation_pubkeys"] = trimmed
+				}
 				for k, v := range defaults {
 					// denotes that attr was not included in definition and graphql assigned nil
 					// proceed with assigning default value that api would assign if attribute was omitted
