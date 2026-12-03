@@ -81,7 +81,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 
 	instancesToDesiredEngines := make(map[string][]entry)
 	for _, e := range entries {
-		instancesToDesiredEngines[e.Instance.Address] = append(instancesToDesiredEngines[e.Instance.Address], e)
+		instancesToDesiredEngines[e.Instance.Key()] = append(instancesToDesiredEngines[e.Instance.Key()], e)
 	}
 
 	if unique := utils.ValidKeys(instancesToDesiredEngines[address],

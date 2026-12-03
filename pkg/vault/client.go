@@ -358,7 +358,9 @@ func DisableSecretsEngine(instanceAddr string, path string) error {
 
 // GetVaultVersion returns the vault server version
 func GetVaultVersion(instanceAddr string) (string, error) {
-	info, err := getClient(instanceAddr).Sys().Health()
+	// sys/health is a root-namespace endpoint; query without X-Vault-Namespace
+	// so namespaced clients can retrieve the server version without a 403 error.
+	info, err := getClient(instanceAddr).WithNamespace("").Sys().Health()
 	if err != nil {
 		log.WithError(err).WithField("instance", instanceAddr).Info(
 			"[Vault System] failed to retrieve vault system information")

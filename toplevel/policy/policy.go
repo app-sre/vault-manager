@@ -63,7 +63,7 @@ func (c config) Apply(address string, entriesBytes []byte, dryRun bool, threadPo
 	}
 	instancesToDesiredPolicies := make(map[string][]entry)
 	for _, e := range entries {
-		instancesToDesiredPolicies[e.Instance.Address] = append(instancesToDesiredPolicies[e.Instance.Address], e)
+		instancesToDesiredPolicies[e.Instance.Key()] = append(instancesToDesiredPolicies[e.Instance.Key()], e)
 	}
 
 	if unique := utils.ValidKeys(instancesToDesiredPolicies[address],

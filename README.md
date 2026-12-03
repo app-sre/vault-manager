@@ -27,6 +27,8 @@ remove this flag to make changes to the vault instance.
 
 - `VAULT_ADDR`<br>
 URL of the vault instance
+- `VAULT_NAMESPACE`<br>
+Optional Vault Enterprise namespace for the master instance only. Optional when a single namespaced instance is configured for `VAULT_ADDR`; required when multiple namespaced instances share `VAULT_ADDR` without a root instance.
 - `VAULT_TOKEN`<br>
 Token to authenticate with the vault instance
 - `VAULT_AUTHTYPE`<br>
