@@ -260,7 +260,7 @@ func resolveMasterInstance(address, rawNamespace string, instanceCreds map[strin
 	}
 
 	return "", "", AuthBundle{}, fmt.Errorf(
-		"master instance %q is not declared in vault_instances",
+		"master instance %q is not declared in vault_instances (check VAULT_ADDR/VAULT_NAMESPACE for typos, trailing slash mismatches, or a missing vault_instances entry)",
 		masterKey,
 	)
 }

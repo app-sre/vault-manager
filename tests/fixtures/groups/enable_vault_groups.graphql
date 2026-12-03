@@ -1,6 +1,7 @@
 {
   vault_instances: vault_instances_v1 {
     address
+    namespace
     auth {
       secretEngine
       provider
@@ -41,6 +42,7 @@
           }
           instance {
             address
+            namespace
           }
         }
       }
