@@ -70,6 +70,15 @@ load ../helpers
     [[ "${output}" == *"user_claim"*"user_email"* ]]
     [[ "${output}" == *"token_ttl"*"10m"* ]]
     [[ "${output}" == *"token_max_ttl"*"30m"* ]]
+    # check jwt auth backend config: the aliased graphql fields must be
+    # written under the Vault API names, with the static validation keys
+    # and the optional-attribute defaults
+    run vault read -address="${PRIMARY_VAULT_URL}" auth/jwt/config
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"jwt_validation_pubkeys"*"BEGIN PUBLIC KEY"* ]]
+    [[ "${output}" == *"default_role"* ]]
+    [[ "${output}" == *"oidc_discovery_url"* ]]
+    [[ "${output}" == *"jwks_url"* ]]
 
     # run same tests against secondary instance
     export VAULT_ADDR=${SECONDARY_VAULT_URL}

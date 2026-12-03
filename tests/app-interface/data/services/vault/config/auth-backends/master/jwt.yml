@@ -9,3 +9,31 @@ type: "jwt"
 instance:
   $ref: /services/vault/config/instances/master.yml
 description: "jwt auth backend"
+settings:
+  config:
+    _type: "jwt"
+    # static validation keys instead of an oidc_discovery_url: the test Vault
+    # must not depend on an external identity provider to configure the
+    # backend. Exercises the aliased graphql fields (default_role,
+    # oidc_discovery_url) and the optional-attribute defaults.
+    jwt_validation_pubkeys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyGfAKA7fuCBJa4856QT5
+      ua2vTZsUJ0SVtoXpCksW8qtjQCK7vnlQBeIWCadeYwH437qIbHecaHDRPxlsdCFP
+      ZMTLRh0IxTgQYbwHJQmmfaJjdwZGSpw/qy1q2g2c8rjkErA1a/ShR8oZn6CvpOKr
+      9WBsomphE7p/bfZlUyJ8vTxu661IL01NaeI0niLvB3uKmEMaHimScDii7sdr1xDY
+      dRZUuNJ0DOxy3rwRH6e9bin/S91EwCIqWD70QEjxUYLGanumIfqFSxfeNP7EPDhS
+      LkfIixOcql29zw/6H3Ajj8HzT4+LXFF9t4o20TfrKQ/rzunqFKbYTJkXP31nwWQ7
+      rQIDAQAB
+      -----END PUBLIC KEY-----
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3pRejF4Bje4iBsJm0T/J
+      LBpvQVOfwID5EKy0vFd53Vfs/1+PiIR7cnqfQ+VxF5IDrpSJU/SHxf7EwEFS3taK
+      vCaIpLb/iiTBzsWwf2obubWd0V4HYorOXnHHe1hAP4WAaiHXKJhKuJPxwKauwtD6
+      wg5dlKiBs6MVDEq6tTEqK8nECLDe7e1kyzAxg9PEWjTdPpLBURD/pogbRxJr9FkJ
+      QM7iNZsoEd9Cy6IZUbkJTotadWUTw8+0HmIAX/7MojmWxjvCk4Cta1F6w/Ier+Lb
+      YiSNNZQin5iQ9bcfZzumZCRzTHvXGysApoaWnhXw7WrJUxUhpENuJlLF0MXjBVNl
+      hQIDAQAB
+      -----END PUBLIC KEY-----

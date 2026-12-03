@@ -6,11 +6,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// reading auth/<mount>/config on a jwt auth method returns an empty string for
-// every unset string attribute (the plugin always includes them in the
-// response), so a graphql-assigned nil for an attribute not included in the
-// definition must be mapped to "" or the config is rewritten on every
-// reconcile.
+// Reading auth/<mount>/config on a jwt auth method returns an empty string
+// for every unset string attribute and an empty list for every unset list
+// attribute (the plugin always includes them in the response), so a
+// graphql-assigned nil for an attribute not included in the definition must
+// be mapped to those values or the config is rewritten on every reconcile.
+//
+// default_role and oidc_discovery_url are selected in the graphql query under
+// aliases (they conflict with the oidc variant's non-nullable same-named
+// fields), so they must also be mapped back to the Vault API field names.
 
 func TestUpdateOptionalJwtDefaults(t *testing.T) {
 	entries := []entry{
@@ -19,11 +23,13 @@ func TestUpdateOptionalJwtDefaults(t *testing.T) {
 			Type: "jwt",
 			Settings: map[string]map[string]interface{}{
 				"config": {
-					"_type":              "jwt",
-					"default_role":       nil,
-					"oidc_discovery_url": nil,
-					"jwks_url":           nil,
-					"bound_issuer":       "https://gitlab.example.com",
+					"_type":                  "jwt",
+					"jwt_default_role":       nil,
+					"jwt_oidc_discovery_url": "https://gitlab.example.com",
+					"oidc_discovery_ca_pem":  nil,
+					"jwks_url":               nil,
+					"bound_issuer":           nil,
+					"jwt_validation_pubkeys": nil,
 				},
 			},
 		},
@@ -32,10 +38,40 @@ func TestUpdateOptionalJwtDefaults(t *testing.T) {
 	updateOptionalJwtDefaults(entries)
 
 	cfg := entries[0].Settings["config"]
+	// aliased fields are renamed to the Vault API names
+	require.NotContains(t, cfg, "jwt_default_role")
+	require.NotContains(t, cfg, "jwt_oidc_discovery_url")
 	require.Equal(t, "", cfg["default_role"])
-	require.Equal(t, "", cfg["oidc_discovery_url"])
+	require.Equal(t, "https://gitlab.example.com", cfg["oidc_discovery_url"])
+	// omitted optional attributes get the values the Vault API reports
+	require.Equal(t, "", cfg["oidc_discovery_ca_pem"])
 	require.Equal(t, "", cfg["jwks_url"])
+	require.Equal(t, "", cfg["bound_issuer"])
+	require.Equal(t, []string{}, cfg["jwt_validation_pubkeys"])
+}
+
+func TestUpdateOptionalJwtDefaultsSetAlias(t *testing.T) {
+	entries := []entry{
+		{
+			Path: "jwt/",
+			Type: "jwt",
+			Settings: map[string]map[string]interface{}{
+				"config": {
+					"_type":                  "jwt",
+					"jwt_default_role":       "my-role",
+					"jwt_validation_pubkeys": []interface{}{"-----BEGIN PUBLIC KEY-----"},
+					"bound_issuer":           "https://gitlab.example.com",
+				},
+			},
+		},
+	}
+
+	updateOptionalJwtDefaults(entries)
+
+	cfg := entries[0].Settings["config"]
+	require.Equal(t, "my-role", cfg["default_role"])
 	// explicitly set attributes are untouched
+	require.Equal(t, []interface{}{"-----BEGIN PUBLIC KEY-----"}, cfg["jwt_validation_pubkeys"])
 	require.Equal(t, "https://gitlab.example.com", cfg["bound_issuer"])
 }
 

@@ -185,22 +185,53 @@ func updateOptionalKubeDefaults(desired []entry) {
 	}
 }
 
-// updateOptionalJwtDefaults maps omitted optional attributes from desired jwt auth
-// mount configs to the values the Vault API reports for them when unset.
-// Reading auth/<mount>/config returns an empty string for every unset string
-// attribute (the plugin always includes them in the response), so a nil value
-// assigned by graphql for an attribute not included in the definition would
-// otherwise never compare equal and the config would be rewritten on every
-// reconcile.
+// jwtAuthConfigAliases maps the graphql field aliases used in query.graphql
+// for jwt auth settings back to the Vault API field names. default_role and
+// oidc_discovery_url overlap with the oidc variant's same-named fields, which
+// are non-nullable there and nullable here; GraphQL requires identical types
+// for same-named fields selected in parallel fragments of one selection set,
+// so the jwt fragment selects them under aliases.
+var jwtAuthConfigAliases = map[string]string{
+	"jwt_default_role":       "default_role",
+	"jwt_oidc_discovery_url": "oidc_discovery_url",
+}
+
+// updateOptionalJwtDefaults maps the aliased graphql field names of desired
+// jwt auth mount configs back to the Vault API field names, and maps omitted
+// optional attributes to the values the Vault API reports for them when
+// unset. Reading auth/<mount>/config returns an empty string for every unset
+// string attribute and an empty list for every unset list attribute (the
+// plugin always includes them in the response), so a nil value assigned by
+// graphql for an attribute not included in the definition would otherwise
+// never compare equal and the config would be rewritten on every reconcile.
 func updateOptionalJwtDefaults(desired []entry) {
 	defaults := map[string]interface{}{
-		"default_role":       "",
-		"oidc_discovery_url": "",
-		"jwks_url":           "",
+		"default_role":           "",
+		"oidc_discovery_url":     "",
+		"oidc_discovery_ca_pem":  "",
+		"jwks_url":               "",
+		"bound_issuer":           "",
+		"jwt_validation_pubkeys": []string{},
 	}
 	for _, auth := range desired {
 		if strings.ToLower(auth.Type) == "jwt" {
 			for _, cfg := range auth.Settings {
+				// an empty config map means the graphql query did not select
+				// the jwt fields at all (no matching fragment) - there is
+				// nothing declared to manage, so neither alias mapping nor
+				// defaults apply. Filling the defaults here would fabricate a
+				// keyless config that Vault rejects ("exactly one of
+				// jwt_validation_pubkeys, jwks_url or oidc_discovery_url must
+				// be set").
+				if len(cfg) == 0 {
+					continue
+				}
+				for alias, name := range jwtAuthConfigAliases {
+					if v, ok := cfg[alias]; ok {
+						delete(cfg, alias)
+						cfg[name] = v
+					}
+				}
 				for k, v := range defaults {
 					// denotes that attr was not included in definition and graphql assigned nil
 					// proceed with assigning default value that api would assign if attribute was omitted
