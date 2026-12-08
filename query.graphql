@@ -50,6 +50,20 @@
             version
           }
         }
+        # default_role and oidc_discovery_url overlap with the oidc variant's
+        # same-named fields, which are non-nullable there and nullable here.
+        # GraphQL requires same-named fields selected in parallel fragments
+        # of one selection set to have identical types, so these two are
+        # selected under aliases and mapped back to the Vault API field
+        # names in toplevel/auth.
+        ... on VaultAuthConfigJwt_v1 {
+          jwt_default_role: default_role
+          jwt_oidc_discovery_url: oidc_discovery_url
+          oidc_discovery_ca_pem
+          jwks_url
+          jwt_validation_pubkeys
+          bound_issuer
+        }
       }
     }
     policy_mappings {

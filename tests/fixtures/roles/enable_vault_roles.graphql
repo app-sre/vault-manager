@@ -55,6 +55,17 @@
                       version
                     }
                 }
+                # aliased like in query.graphql: same-named fields across the
+                # oidc and jwt variants have different nullability, which
+                # GraphQL rejects in parallel fragments of one selection set
+                ... on VaultAuthConfigJwt_v1 {
+                    jwt_default_role: default_role
+                    jwt_oidc_discovery_url: oidc_discovery_url
+                    oidc_discovery_ca_pem
+                    jwks_url
+                    jwt_validation_pubkeys
+                    bound_issuer
+                }
                 ... on VaultAuthConfigKubernetes_v1 {
                   kubernetes_host
                   kubernetes_ca_cert {

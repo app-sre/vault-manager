@@ -251,6 +251,9 @@ func formatPolicyRefs(desiredRoles []entry) error {
 		"oidc": {
 			"token_policies",
 		},
+		"jwt": {
+			"token_policies",
+		},
 		"kubernetes": {
 			"token_policies",
 		},
@@ -302,7 +305,11 @@ func asItems(xs []entry) (items []vault.Item) {
 // limitation within yaml unmarshal causes theses attributes to be initially unmarshalled as strings
 func unmarshallOptionObjects(roles []entry) error {
 	for _, role := range roles {
-		if strings.ToLower(role.Type) == "oidc" {
+		// jwt and oidc auth methods share the same role API in Vault
+		// (auth/<mount>/role/<name>), so roles of both types declared with
+		// the oidc options variant need the same normalization
+		roleType := strings.ToLower(role.Type)
+		if roleType == "oidc" || roleType == "jwt" {
 			for k := range role.Options {
 				if k == "bound_claims" || k == "claim_mappings" {
 					converted, err := utils.UnmarshalJsonObj(k, role.Options[k])
@@ -325,6 +332,8 @@ func unmarshallOptionObjects(roles []entry) error {
 
 // addOptionalOidcDefaults adds optional attributes and corresponding default values to desired oidc roles
 // this circumvents defining every attribute within desired oidc roles
+// jwt roles are included: both auth methods share the same role API in Vault
+// (auth/<mount>/role/<name>), so the same attributes are reported on read
 func addOptionalOidcDefaults(instance string, roles []entry) {
 	defaults := map[string]interface{}{
 		"bound_audiences":      []string{},
@@ -363,7 +372,8 @@ func addOptionalOidcDefaults(instance string, roles []entry) {
 	}
 
 	for _, role := range roles {
-		if strings.ToLower(role.Type) == "oidc" {
+		roleType := strings.ToLower(role.Type)
+		if roleType == "oidc" || roleType == "jwt" {
 			for k, v := range defaults {
 				// denotes that attr was not included in definition and graphql assigned nil
 				// proceed with assigning default value that api would assign if attribute was omitted
