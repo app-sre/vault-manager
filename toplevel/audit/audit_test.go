@@ -8,7 +8,7 @@ import (
 
 	"github.com/app-sre/vault-manager/pkg/vault"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v2"
+	"gopkg.in/yaml.v3"
 )
 
 func TestApplyAuditNamespaceHandling(t *testing.T) {
