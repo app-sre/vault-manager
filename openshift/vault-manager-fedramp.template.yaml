@@ -57,11 +57,6 @@ objects:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name 
-            - name: LOG_GROUP_NAME
-              valueFrom:
-                secretKeyRef:
-                  name: ${CLOUDWATCH_SECRET}
-                  key: log_group_name
           command: ["/bin/sh", "-c"]
           args:
           - |
@@ -89,12 +84,6 @@ objects:
                 @type teams
                 webhook_url "${GOOGLE_CHAT_WEBHOOK_URL}&threadKey=${POD_NAME}"
                 text "<%= Time.at(time) %> [${POD_NAME}] <%= record['message'] %>\n\n"
-              </store>
-              <store>
-                @type cloudwatch_logs
-                log_group_name ${LOG_GROUP_NAME}
-                log_stream_name ${INTEGRATION_NAME}
-                auto_create_stream true
               </store>
             </match>
             EOF
@@ -168,22 +157,6 @@ objects:
         - name: fluentd
           image: ${FLUENTD_IMAGE}:${FLUENTD_IMAGE_TAG}
           imagePullPolicy: ${FLUENTD_IMAGE_PULL_POLICY}
-          env:
-          - name: AWS_REGION
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_region
-          - name: AWS_ACCESS_KEY_ID
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_access_key_id
-          - name: AWS_SECRET_ACCESS_KEY
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_secret_access_key
           resources:
             requests:
               memory: ${FLUENTD_MEMORY_REQUEST}
@@ -245,8 +218,6 @@ parameters:
   value: vault-creds
 - name: APP_INTERFACE_SECRET_NAME
   value: app-interface
-- name: CLOUDWATCH_SECRET
-  value: app-interface-cloudwatch
 - name: GQL_SECRET_NAME
   value: gql-creds
 - name: THREAD_POOL_SIZE

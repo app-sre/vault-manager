@@ -1,3 +1,4 @@
+{{- $notifications := or .Values.logs.slack .Values.logs.googleChat -}}
 apiVersion: template.openshift.io/v1
 kind: Template
 metadata:
@@ -35,6 +36,7 @@ objects:
           component: qontract-reconcile
       spec:
         serviceAccountName: vault-manager
+        {{- if $notifications }}
         initContainers:
         - name: config
           image: ${BUSYBOX_IMAGE}:${BUSYBOX_IMAGE_TAG}
@@ -68,11 +70,6 @@ objects:
                 fieldRef:
                   fieldPath: metadata.name
             {{- end }} 
-            - name: LOG_GROUP_NAME
-              valueFrom:
-                secretKeyRef:
-                  name: ${CLOUDWATCH_SECRET}
-                  key: log_group_name
           command: ["/bin/sh", "-c"]
           args:
           - |
@@ -107,17 +104,12 @@ objects:
                 text "<%= Time.at(time) %> [${POD_NAME}] <%= record['message'] %>\n\n"
               </store>
               {{- end }}
-              <store>
-                @type cloudwatch_logs
-                log_group_name ${LOG_GROUP_NAME}
-                log_stream_name ${INTEGRATION_NAME}
-                auto_create_stream true
-              </store>
             </match>
             EOF
           volumeMounts:
           - name: fluentd-config
             mountPath: /fluentd/etc/
+        {{- end }}
         containers:
         - name: vault-manager
           image: ${IMAGE}:${IMAGE_TAG}
@@ -127,8 +119,10 @@ objects:
           - "-c"
           - "/vault-manager -dry-run=${DRY_RUN} -run-once=${RUN_ONCE} -kube-auth=${KUBE_AUTH} -thread-pool-size=${THREAD_POOL_SIZE}"
           env:
+          {{- if $notifications }}
           - name: LOG_FILE_LOCATION
             value: ${LOG_FILE_LOCATION}
+          {{- end }}
           - name: GRAPHQL_QUERY_FILE
             value: ${GRAPHQL_QUERY_FILE}
           - name: KUBE_SA_TOKEN_PATH
@@ -178,29 +172,16 @@ objects:
             limits:
               memory: ${MEMORY_LIMIT}
           volumeMounts:
+          {{- if $notifications }}
           - name: logs
             mountPath: /fluentd/log
+          {{- end }}
           - name: vault-manager-token
             mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        {{- if $notifications }}
         - name: fluentd
           image: ${FLUENTD_IMAGE}:${FLUENTD_IMAGE_TAG}
           imagePullPolicy: ${FLUENTD_IMAGE_PULL_POLICY}
-          env:
-          - name: AWS_REGION
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_region
-          - name: AWS_ACCESS_KEY_ID
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_access_key_id
-          - name: AWS_SECRET_ACCESS_KEY
-            valueFrom:
-              secretKeyRef:
-                name: ${CLOUDWATCH_SECRET}
-                key: aws_secret_access_key
           resources:
             requests:
               memory: ${FLUENTD_MEMORY_REQUEST}
@@ -212,11 +193,14 @@ objects:
             mountPath: /fluentd/log/
           - name: fluentd-config
             mountPath: /fluentd/etc/
+        {{- end }}
         volumes:
+        {{- if $notifications }}
         - name: logs
           emptyDir: {}
         - name: fluentd-config
           emptyDir: {}
+        {{- end }}
         - name: vault-manager-token
           projected:
             sources:
@@ -262,8 +246,6 @@ parameters:
   value: vault-creds
 - name: APP_INTERFACE_SECRET_NAME
   value: app-interface
-- name: CLOUDWATCH_SECRET
-  value: app-interface-cloudwatch
 - name: GQL_SECRET_NAME
   value: gql-creds
 - name: THREAD_POOL_SIZE
