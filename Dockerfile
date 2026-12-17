@@ -1,14 +1,14 @@
 # ============================================================================
 # Stage 1: Builder - Compile the vault-manager binary
 # ============================================================================
-FROM registry.access.redhat.com/ubi9/go-toolset:1.24.6 AS builder
+FROM registry.access.redhat.com/ubi9/go-toolset:1.24.6@sha256:6234f572204d672a0ee0686d748fbb9b7b05679368bf0d7a4446e13970e58060 AS builder
 COPY --chown=1001:0 . .
 RUN make gobuild
 
 # ============================================================================
 # Stage 2: Production - Minimal runtime image (DEFAULT TARGET)
 # ============================================================================
-FROM registry.access.redhat.com/ubi9-minimal:9.5 AS production
+FROM registry.access.redhat.com/ubi9-minimal:9.5@sha256:a50731d3397a4ee28583f1699842183d4d24fadcc565c4688487af9ee4e13a44 AS production
 RUN microdnf update -y && \
     microdnf install -y ca-certificates && \
     rm -rf /var/cache/yum
@@ -21,7 +21,7 @@ LABEL konflux.additional-tags="1.0.0"
 # ============================================================================
 # Stage 3: Test - Full test environment with BATS and dependencies
 # ============================================================================
-FROM registry.access.redhat.com/ubi9/ubi:9.5 AS test
+FROM registry.access.redhat.com/ubi9/ubi:9.5@sha256:d07a5e080b8a9b3624d3c9cfbfada9a6baacd8e6d4065118f0e80c71ad518044 AS test
 
 # Add Tini init system
 ENV TINI_VERSION=v0.19.0
