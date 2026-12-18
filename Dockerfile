@@ -1,7 +1,7 @@
 # ============================================================================
 # Stage 1: Builder - Compile the vault-manager binary
 # ============================================================================
-FROM registry.access.redhat.com/ubi9/go-toolset:1.24.6@sha256:6234f572204d672a0ee0686d748fbb9b7b05679368bf0d7a4446e13970e58060 AS builder
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1797545153@sha256:52315e9945ed5fb419d5f6325303373c4141277634a2791082fe4af52b437293 AS builder
 COPY --chown=1001:0 . .
 RUN make gobuild
 
